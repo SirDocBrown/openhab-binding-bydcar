@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <thing:thing-descriptions xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
 	bindingId="bydvehicle">
-	<thing-type id="atto3">
-		<label>BYD ATTO 3</label>
+	<thing-type id="car">
+		<label>BYD Car</label>
 		<description>Electric vehicle linked to a German BYD owner account.</description>
 		<channels>
 			<channel id="battery" typeId="battery"/>
@@ -40,43 +40,48 @@
 		<properties>
 			<property name="thingTypeVersion">1</property>
 		</properties>
-		<config-description>
-			<parameter name="email" type="text" required="true">
-				<label>Account Email</label>
-				<description>Email address registered in the German BYD app.</description>
-			</parameter>
-			<parameter name="password" type="text" required="true">
-				<context>password</context>
-				<label>Account Password</label>
-			</parameter>
-			<parameter name="vin" type="text">
-				<label>Vehicle Identification Number</label>
-				<description>Required when the account has more than one vehicle.</description>
-			</parameter>
-			<parameter name="refreshInterval" type="integer" unit="min">
-				<label>Refresh Interval</label>
-				<description>Time between telemetry requests in minutes. Values below 5 use 5 minutes.</description>
-				<default>15</default>
-			</parameter>
-			<parameter name="enableControl" type="boolean">
-				<label>Enable Remote Commands</label>
-				<description>Allow explicit commands to be sent to the vehicle.</description>
-				<default>false</default>
-			</parameter>
-			<parameter name="controlPin" type="text">
-				<context>password</context>
-				<label>BYD Control PIN</label>
-				<description>Six-digit operation PIN configured in the BYD app.</description>
-			</parameter>
-			<parameter name="climateTemperature" type="integer" min="15" max="31">
-				<label>Climate Target (°C)</label>
-				<default>21</default>
-			</parameter>
-			<parameter name="climateDuration" type="integer" min="10" max="30" step="5">
-				<label>Climate Duration (Minutes)</label>
-				<default>15</default>
-			</parameter>
-		</config-description>
+		<config-description-ref uri="thing-type:bydvehicle:car"/>
+	</thing-type>
+	<thing-type id="atto3" listed="false">
+		<label>BYD Car</label>
+		<description>Electric vehicle linked to a German BYD owner account.</description>
+		<channels>
+			<channel id="battery" typeId="battery"/>
+			<channel id="range" typeId="range"/>
+			<channel id="odometer" typeId="odometer"/>
+			<channel id="chargingStatus" typeId="chargingStatus"/>
+			<channel id="lastReport" typeId="lastReport"/>
+			<channel id="leftFrontDoor" typeId="leftFrontDoor"/>
+			<channel id="leftFrontWindow" typeId="leftFrontWindow"/>
+			<channel id="leftFrontLock" typeId="leftFrontLock"/>
+			<channel id="leftFrontPressure" typeId="leftFrontPressure"/>
+			<channel id="rightFrontDoor" typeId="rightFrontDoor"/>
+			<channel id="rightFrontWindow" typeId="rightFrontWindow"/>
+			<channel id="rightFrontLock" typeId="rightFrontLock"/>
+			<channel id="rightFrontPressure" typeId="rightFrontPressure"/>
+			<channel id="leftRearDoor" typeId="leftRearDoor"/>
+			<channel id="leftRearWindow" typeId="leftRearWindow"/>
+			<channel id="leftRearLock" typeId="leftRearLock"/>
+			<channel id="leftRearPressure" typeId="leftRearPressure"/>
+			<channel id="rightRearDoor" typeId="rightRearDoor"/>
+			<channel id="rightRearWindow" typeId="rightRearWindow"/>
+			<channel id="rightRearLock" typeId="rightRearLock"/>
+			<channel id="rightRearPressure" typeId="rightRearPressure"/>
+			<channel id="trunk" typeId="trunk"/>
+			<channel id="location" typeId="location"/>
+			<channel id="cableConnected" typeId="cableConnected"/>
+			<channel id="timeToFull" typeId="timeToFull"/>
+			<channel id="scheduleEnabled" typeId="scheduleEnabled"/>
+			<channel id="scheduleStart" typeId="scheduleStart"/>
+			<channel id="scheduleEnd" typeId="scheduleEnd"/>
+			<channel id="scheduleRepeat" typeId="scheduleRepeat"/>
+			<channel id="remoteCommand" typeId="remoteCommand"/>
+			<channel id="commandResult" typeId="commandResult"/>
+		</channels>
+		<properties>
+			<property name="thingTypeVersion">1</property>
+		</properties>
+		<config-description-ref uri="thing-type:bydvehicle:car"/>
 	</thing-type>
 	<channel-type id="battery">
 		<item-type unitHint="%">Number:Dimensionless</item-type>

@@ -77,7 +77,7 @@ public class VehicleHandler extends BaseThingHandler {
     public synchronized void initialize() {
         Configuration config = getConfigAs(Configuration.class);
         if (config.email.isBlank() || config.password.isEmpty()) {
-            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/config-invalid");
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "@text/config-invalid");
             return;
         }
         try {
@@ -85,7 +85,8 @@ public class VehicleHandler extends BaseThingHandler {
                 if (!config.controlPin.matches("[0-9]{6}") || config.climateTemperature < 15
                         || config.climateTemperature > 31 || config.climateDuration < 10 || config.climateDuration > 30
                         || config.climateDuration % 5 != 0) {
-                    updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/control-config-invalid");
+                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+                            "@text/control-config-invalid");
                     return;
                 }
                 controlKey = BydProtocol.md5(config.controlPin);
@@ -104,7 +105,7 @@ public class VehicleHandler extends BaseThingHandler {
             updateStatus(ThingStatus.UNKNOWN);
             job = scheduler.schedule(() -> poll(active, "", 0), 0, TimeUnit.SECONDS);
         } catch (IOException | GeneralSecurityException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/codec-unavailable");
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, "@text/codec-unavailable");
         }
     }
 
@@ -125,7 +126,8 @@ public class VehicleHandler extends BaseThingHandler {
                         job = scheduler.schedule(() -> poll(active, next, attempt + 1), 1500, TimeUnit.MILLISECONDS);
                         return;
                     }
-                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/vehicle-unavailable");
+                    updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                            "@text/vehicle-unavailable");
                 }
             }
             if (Telemetry.ready(data)) {
@@ -220,7 +222,7 @@ public class VehicleHandler extends BaseThingHandler {
 
     private synchronized void reportFailure(BydClient active, ThingStatusDetail detail, @Nullable String message) {
         if (active.equals(client)) {
-            updateStatus(detail, message);
+            updateStatus(ThingStatus.OFFLINE, detail, message);
         }
     }
 

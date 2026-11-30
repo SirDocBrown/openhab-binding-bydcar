@@ -29,11 +29,12 @@ import org.osgi.service.component.annotations.Component;
 @NonNullByDefault
 @Component(service = ThingHandlerFactory.class, configurationPid = "binding.bydvehicle")
 public class VehicleFactory extends BaseThingHandlerFactory {
-    private static final ThingTypeUID VEHICLE = new ThingTypeUID("bydvehicle", "atto3");
+    private static final ThingTypeUID VEHICLE = new ThingTypeUID("bydvehicle", "car");
+    private static final ThingTypeUID LEGACY_VEHICLE = new ThingTypeUID("bydvehicle", "atto3");
 
     @Override
     public boolean supportsThingType(ThingTypeUID type) {
-        return VEHICLE.equals(type);
+        return VEHICLE.equals(type) || LEGACY_VEHICLE.equals(type);
     }
 
     @Override
