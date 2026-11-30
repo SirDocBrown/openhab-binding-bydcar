@@ -189,19 +189,30 @@ final class BydClient {
             failedRoleSwitches.add(endpoint);
             try {
                 response = postVehicle(endpoint, fields, active, nextTimestamp, userType(!guest));
+            } catch (SessionExpiredException expired) {
+                expired.triggerRetried = expired.triggerRejected;
+                throw expired;
             } catch (BydApiException second) {
-                first.addSuppressed(second);
-                throw first;
+                if ((guest ? "1001" : "8003").equals(second.code)) {
+                    first.addSuppressed(second);
+                    throw first;
+                }
+                rememberRoleSwitch(endpoint);
+                throw second;
             } catch (IOException | GeneralSecurityException | RuntimeException second) {
                 first.addSuppressed(second);
                 first.deliveryUncertain = true;
                 throw first;
             }
-            failedRoleSwitches.remove(endpoint);
-            guest = !guest;
-            logger.debug("Corrected BYD userType for {}: guest={}", endpoint, guest);
+            rememberRoleSwitch(endpoint);
             return response;
         }
+    }
+
+    private void rememberRoleSwitch(String endpoint) {
+        failedRoleSwitches.remove(endpoint);
+        guest = !guest;
+        logger.debug("Corrected BYD userType for {}: guest={}", endpoint, guest);
     }
 
     private static String userType(boolean guest) {
@@ -320,9 +331,15 @@ final class BydClient {
     private JsonObject retry(Request request) throws IOException, GeneralSecurityException, InterruptedException {
         try {
             return request.execute(false);
-        } catch (SessionExpiredException | ClockAdjustedException e) {
+        } catch (SessionExpiredException e) {
+            if (e.triggerRetried) {
+                throw e;
+            }
             logger.debug("Retrying BYD request after code {}", e.code);
-            return request.execute(e instanceof SessionExpiredException expired && expired.triggerRejected);
+            return request.execute(e.triggerRejected);
+        } catch (ClockAdjustedException e) {
+            logger.debug("Retrying BYD request after code {}", e.code);
+            return request.execute(false);
         }
     }
 
@@ -347,6 +364,7 @@ final class BydClient {
         private static final long serialVersionUID = 1L;
 
         final boolean triggerRejected;
+        boolean triggerRetried;
 
         SessionExpiredException(String code, boolean triggerRejected) {
             super(code);

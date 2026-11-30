@@ -28,7 +28,7 @@ The binding targets Java 21 and is built against the openHAB Add-ons 5.2.x branc
 
 ## Installation
 
-1. Download the [binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130-2.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
+1. Download the [binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130-3.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
 1. Open **Settings → Things → + → BYD Car → BYD Car**.
 1. Enter the email address and password you use in the German BYD app. Leave **Vehicle Identification Number** empty if the account contains exactly one vehicle.
 1. Wait for the Thing to become **ONLINE**, open its **Channels** tab and link Items. Compare the battery level and the last vehicle report with the app.
@@ -129,7 +129,7 @@ The binding signs in, selects the vehicle and requests a telemetry sample.
 If the cloud returns a request serial, it checks the result up to ten times at 1.5-second intervals.
 Linked Item refreshes reuse the latest local sample. Polling can wake the T-Box and draw power from the 12 V battery. If a stored interval is below five minutes, the binding logs a warning and uses five minutes automatically.
 
-- **Live data rejected (code 1001)** — login and the vehicle list can succeed even when live data is unavailable. For a shared car, check the guest permissions for the selected vehicle in the BYD app. The binding checks the alternative account role once after a role rejection. If both attempts fail, it reports the original error and skips further role switches for that endpoint during the session.
+- **Live data rejected (code 1001)** — login and the vehicle list can succeed even when live data is unavailable. For a shared car, check the guest permissions for the selected vehicle in the BYD app. The binding checks the alternative account role once after a role rejection. If the cloud rejects both roles as incorrect, the binding reports the first error and skips further role switches for that endpoint during the session. If the cloud accepts the alternative role but reports another API error, the binding remembers that role and reports the new error.
 - **Login rejected** — verify the account credentials in the BYD app and check the clock on the openHAB host.
 - **Check the vehicle VIN** — verify that the car appears in this account and enter its VIN if the account contains multiple vehicles.
 - **No usable sample** — check when the app last received a vehicle report. Automatic polling resumes after the configured interval.

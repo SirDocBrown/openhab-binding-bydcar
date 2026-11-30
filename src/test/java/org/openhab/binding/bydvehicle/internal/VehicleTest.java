@@ -341,6 +341,69 @@ class VehicleTest {
     }
 
     @Test
+    void busyAfterRoleSwitchReportsBusyAndKeepsGuestRole() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        var c = fixtures("control-responses.txt");
+        List<JsonObject> requests = new ArrayList<>();
+        var client = scriptedClient(List.of(v.get(0), v.get(1), c.get(0), error("1001"), error("6024"), v.get(3)),
+                new ArrayList<>(), Map.of(), requests);
+        var failure = assertThrows(BydClient.BydApiException.class,
+                () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, ""));
+        assertEquals("6024", failure.code);
+        assertFalse(failure.deliveryUncertain);
+        client.read("");
+        assertEquals(List.of("-", "-", "-", "0", "1", "1"), roles(requests));
+    }
+
+    @Test
+    void onlyRoleSpecificRejectionBlocksFurtherSwitches() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        for (boolean guest : List.of(false, true)) {
+            for (boolean bothRejected : List.of(false, true)) {
+                String list = guest ? guestList(fixtureKey(v.get(0))) : v.get(1);
+                String first = guest ? "8003" : "1001";
+                String opposite = guest ? "1001" : "8003";
+                List<JsonObject> requests = new ArrayList<>();
+                var client = scriptedClient(List.of(v.get(0), list, error(first),
+                        error(bothRejected ? opposite : first), error(first), v.get(3)), new ArrayList<>(), Map.of(),
+                        requests);
+                var failure = assertThrows(BydClient.BydApiException.class, () -> client.read(""));
+                assertEquals(first, failure.code);
+                assertEquals(bothRejected ? 1 : 0, failure.getSuppressed().length);
+                assertThrows(BydClient.BydApiException.class, () -> client.read(""));
+                String initial = guest ? "1" : "0";
+                String switched = guest ? "0" : "1";
+                assertEquals(List.of("-", "-", initial, switched, bothRejected ? initial : switched), roles(requests));
+            }
+        }
+    }
+
+    @Test
+    void expiredRoleProbeRelogsForTelemetryAndNeverSendsThirdTrigger() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        var c = fixtures("control-responses.txt");
+        for (boolean trigger : List.of(false, true)) {
+            List<String> paths = new ArrayList<>();
+            List<JsonObject> requests = new ArrayList<>();
+            List<String> script = new ArrayList<>(List.of(v.get(0), v.get(1)));
+            if (trigger) {
+                script.add(c.get(0));
+            }
+            script.addAll(List.of(error("1001"), error("1011"), v.get(0), v.get(1), v.get(3)));
+            var client = scriptedClient(script, paths, Map.of(), requests);
+            if (trigger) {
+                assertEquals("1011", assertThrows(BydClient.BydApiException.class,
+                        () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, "")).code);
+                assertEquals(2, Collections.frequency(paths, "/control/remoteControl"));
+            }
+            assertTrue(Telemetry.ready(client.read("")));
+            assertEquals(2, Collections.frequency(paths, "/app/account/login"));
+            assertEquals(trigger ? List.of("-", "-", "-", "0", "1", "-", "-", "0")
+                    : List.of("-", "-", "0", "1", "-", "-", "0"), roles(requests));
+        }
+    }
+
+    @Test
     void expiredTriggerAndRoleRejectionDoNotCauseThreeSends() throws Exception {
         var v = fixtures("pybyd-responses.txt");
         var c = fixtures("control-responses.txt");
