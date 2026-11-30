@@ -6,13 +6,27 @@ Optional PIN-protected commands control supported vehicle functions.
 It connects directly to the European BYD cloud over HTTPS.
 The Java bundle includes its protocol codec and runs inside openHAB.
 
+## Tested vehicles and limitations
+
+| Model | Status |
+| --- | --- |
+| BYD ATTO 3 (EU, German account) | Tested: telemetry and remote commands |
+| Other BYD models | Untested. Login and core values (battery, range, odometer) are expected to work because they use the same cloud API. Doors, windows, tire pressure, charging schedule and commands may be missing or report `UNDEF`. |
+
+Reports for other models are welcome as a GitHub issue. Please include the model, model year and which channels and commands work.
+
+This binding uses the undocumented BYD app cloud API and is not affiliated with or endorsed by BYD.
+BYD can change the API at any time, which may stop the binding until it is updated.
+
+Remote commands such as `UNLOCK` and `START_CLIMATE` act on the real vehicle. Enable them only if your openHAB system is trusted, and review rules that send commands automatically.
+
 ## Compatibility
 
 The binding targets Java 21 and is built against the openHAB Add-ons 5.2.x branch. The same JAR supports openHAB 5.2.x and 5.3.x.
 
 ## Installation
 
-1. Download the [tested binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
+1. Download the [binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
 1. Open **Settings → Things → + → BYD Car → BYD Car**.
 1. Enter the email address and password you use in the German BYD app. Leave **Vehicle Identification Number** empty if the account contains exactly one vehicle.
 1. Wait for the Thing to become **ONLINE**, open its **Channels** tab and link Items. Compare the battery level and the last vehicle report with the app.
