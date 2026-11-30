@@ -24,17 +24,25 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.types.UnDefType;
 
@@ -62,9 +70,9 @@ class VehicleTest {
     @Test
     void requiresUnambiguousAccountVehicle() throws Exception {
         var vehicles = JsonParser.parseString("[{\"vin\":\"aaa\"},{\"vin\":\"bbb\"}]");
-        assertThrows(BydClient.SetupException.class, () -> BydClient.selectVin(vehicles, ""));
-        assertThrows(BydClient.SetupException.class, () -> BydClient.selectVin(vehicles, "ccc"));
-        assertEquals("bbb", BydClient.selectVin(vehicles, "BBB"));
+        assertThrows(BydClient.SetupException.class, () -> BydClient.selectVehicle(vehicles, ""));
+        assertThrows(BydClient.SetupException.class, () -> BydClient.selectVehicle(vehicles, "ccc"));
+        assertEquals("bbb", BydClient.selectVehicle(vehicles, "BBB").get("vin").getAsString());
     }
 
     @Test
@@ -176,14 +184,20 @@ class VehicleTest {
         return scriptedClient(vectors, endpoints, Map.of());
     }
 
-    @SuppressWarnings("unchecked")
     private BydClient scriptedClient(List<String> vectors, List<String> endpoints, Map<Integer, String> dates)
             throws Exception {
+        return scriptedClient(vectors, endpoints, dates, new ArrayList<>());
+    }
+
+    @SuppressWarnings("unchecked")
+    private BydClient scriptedClient(List<String> vectors, List<String> endpoints, Map<Integer, String> dates,
+            List<JsonObject> requests) throws Exception {
         AtomicInteger sequence = new AtomicInteger();
         HttpClient http = mock(HttpClient.class);
         when(http.send(any(HttpRequest.class), any())).thenAnswer(invocation -> {
             HttpRequest request = invocation.getArgument(0);
             endpoints.add(request.uri().getPath());
+            requests.add(decodeRequest(request));
             assertEquals("dilinkappoversea-eu.byd.auto", request.uri().getHost());
             if (sequence.get() == vectors.size()) {
                 throw new java.net.http.HttpTimeoutException("Scripted timeout");
@@ -199,6 +213,159 @@ class VehicleTest {
             return response;
         });
         return new BydClient("owner@example.invalid", "test password", "", http);
+    }
+
+    private JsonObject decodeRequest(HttpRequest request) throws Exception {
+        var body = HttpResponse.BodySubscribers.ofString(UTF_8);
+        request.bodyPublisher().orElseThrow().subscribe(new Flow.Subscriber<ByteBuffer>() {
+            @Override
+            public void onSubscribe(Flow.@Nullable Subscription subscription) {
+                body.onSubscribe(subscription);
+            }
+
+            @Override
+            public void onNext(ByteBuffer buffer) {
+                body.onNext(List.of(buffer));
+            }
+
+            @Override
+            public void onError(@Nullable Throwable throwable) {
+                body.onError(throwable);
+            }
+
+            @Override
+            public void onComplete() {
+                body.onComplete();
+            }
+        });
+        String wrapper = body.getBody().toCompletableFuture().get();
+        String encoded = JsonParser.parseString(wrapper).getAsJsonObject().get("request").getAsString();
+        return JsonParser.parseString(new Bangcle().decode(encoded)).getAsJsonObject();
+    }
+
+    private String fixtureKey(String login) throws Exception {
+        var protocol = new BydProtocol("owner@example.invalid", "test password");
+        String decoded = new Bangcle().decode(login).strip();
+        JsonObject outer = JsonParser.parseString(decoded.startsWith("F{") ? decoded.substring(1) : decoded)
+                .getAsJsonObject();
+        JsonObject token = JsonParser
+                .parseString(BydProtocol.decrypt(outer.get("respondData").getAsString(), protocol.loginKey()))
+                .getAsJsonObject().getAsJsonObject("token");
+        return BydProtocol.md5(token.get("encryToken").getAsString());
+    }
+
+    private String guestList(String key) throws Exception {
+        Cipher aes = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        aes.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(HexFormat.of().parseHex(key), "AES"),
+                new IvParameterSpec(new byte[16]));
+        byte[] list = "[{\"vin\":\"guest-car\",\"empowerId\":\"42\"}]".getBytes(UTF_8);
+        JsonObject result = new JsonObject();
+        BydProtocol.put(result, "code", "0", "respondData", HexFormat.of().formatHex(aes.doFinal(list)));
+        return new Bangcle().encode(result.toString());
+    }
+
+    private List<String> roles(List<JsonObject> requests) {
+        return requests.stream().map(request -> request.has("userType") ? request.get("userType").getAsString() : "-")
+                .toList();
+    }
+
+    @Test
+    void signsVehicleRequestsWithListedRoleAndOmitsItOnAccountPinAndCharging() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        var c = fixtures("control-responses.txt");
+        for (boolean shared : List.of(false, true)) {
+            List<JsonObject> requests = new ArrayList<>();
+            String list = shared ? guestList(fixtureKey(v.get(0))) : v.get(1);
+            var client = scriptedClient(List.of(v.get(0), list, v.get(2), v.get(3), v.get(3), v.get(3), v.get(3),
+                    c.get(0), c.get(2), c.get(3)), new ArrayList<>(), Map.of(), requests);
+            client.read("");
+            client.read("serial");
+            client.gps("");
+            client.gps("serial");
+            client.charging();
+            client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, "");
+            client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, "serial");
+            String role = shared ? "1" : "0";
+            assertEquals(List.of("-", "-", role, role, role, role, "-", "-", role, role), roles(requests));
+        }
+    }
+
+    @Test
+    void detectsNegativeEmpowerTypeWhenIdIsZero() {
+        assertTrue(BydClient
+                .isGuest(JsonParser.parseString("{\"empowerId\":\"0\",\"empowerType\":-1}").getAsJsonObject()));
+        assertFalse(BydClient.isGuest(JsonParser.parseString("{\"empowerId\":0,\"empowerType\":1}").getAsJsonObject()));
+    }
+
+    @Test
+    void correctsRoleInBothDirectionsAndRebuildsRequest() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        String key = fixtureKey(v.get(0));
+        for (boolean shared : List.of(false, true)) {
+            List<JsonObject> requests = new ArrayList<>();
+            var client = scriptedClient(List.of(v.get(0), shared ? guestList(key) : v.get(1),
+                    error(shared ? "8003" : "1001"), v.get(2), v.get(3)), new ArrayList<>(), Map.of(), requests);
+            client.read("");
+            client.gps("");
+            String corrected = shared ? "0" : "1";
+            assertEquals(List.of("-", "-", shared ? "1" : "0", corrected, corrected), roles(requests));
+            JsonObject first = requests.get(2);
+            JsonObject second = requests.get(3);
+            assertNotEquals(first.get("reqTimestamp"), second.get("reqTimestamp"));
+            JsonObject a = JsonParser.parseString(BydProtocol.decrypt(first.get("encryData").getAsString(), key))
+                    .getAsJsonObject();
+            JsonObject b = JsonParser.parseString(BydProtocol.decrypt(second.get("encryData").getAsString(), key))
+                    .getAsJsonObject();
+            assertNotEquals(a.remove("random"), b.remove("random"));
+            assertNotEquals(a.remove("timeStamp"), b.remove("timeStamp"));
+            assertEquals(a, b);
+        }
+    }
+
+    @Test
+    void failedRoleSwitchPreservesFirstErrorAndIsScopedToEndpointAndSession() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        List<JsonObject> requests = new ArrayList<>();
+        var client = scriptedClient(
+                List.of(v.get(0), v.get(1), error("1001"), error("8003"), error("1001"), error("1001"), v.get(3),
+                        error("1011"), v.get(0), v.get(1), error("1001"), v.get(3)),
+                new ArrayList<>(), Map.of(), requests);
+        for (int i = 0; i < 2; i++) {
+            var first = assertThrows(BydClient.BydApiException.class, () -> client.read(""));
+            assertEquals("1001", first.code);
+            assertEquals("@text/live-data-unavailable", first.getMessage());
+        }
+        client.gps("");
+        client.read("");
+        assertEquals(List.of("-", "-", "0", "1", "0", "0", "1", "1", "-", "-", "0", "1"), roles(requests));
+    }
+
+    @Test
+    void expiredTriggerAndRoleRejectionDoNotCauseThreeSends() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        var c = fixtures("control-responses.txt");
+        List<String> paths = new ArrayList<>();
+        var client = scriptedClient(
+                List.of(v.get(0), v.get(1), c.get(0), error("1011"), v.get(0), v.get(1), c.get(0), error("1001")),
+                paths);
+        assertEquals("1001", assertThrows(BydClient.BydApiException.class,
+                () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, "")).code);
+        assertEquals(2, Collections.frequency(paths, "/control/remoteControl"));
+    }
+
+    @Test
+    void roleRejectedTriggerIsRetriedOnceAndLostFallbackIsUnconfirmed() throws Exception {
+        var v = fixtures("pybyd-responses.txt");
+        var c = fixtures("control-responses.txt");
+        List<JsonObject> requests = new ArrayList<>();
+        List<String> paths = new ArrayList<>();
+        var client = scriptedClient(List.of(v.get(0), v.get(1), c.get(0), error("1001")), paths, Map.of(), requests);
+        var first = assertThrows(BydClient.BydApiException.class,
+                () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, ""));
+        assertEquals("1001", first.code);
+        assertTrue(first.deliveryUncertain);
+        assertEquals(2, Collections.frequency(paths, "/control/remoteControl"));
+        assertEquals(List.of("-", "-", "-", "0", "1"), roles(requests));
     }
 
     @Test

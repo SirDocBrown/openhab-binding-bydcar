@@ -270,7 +270,7 @@ public class VehicleHandler extends BaseThingHandler {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (BydClient.BydApiException e) {
-            if (serial.isEmpty()) {
+            if (serial.isEmpty() && !e.deliveryUncertain) {
                 outcome = "6024".equals(e.code) ? "BUSY" : "REJECTED (code " + e.code + ")";
             }
         } catch (BydClient.PinRejectedException e) {

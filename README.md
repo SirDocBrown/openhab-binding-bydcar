@@ -1,6 +1,6 @@
 # BYD Car Binding
 
-This binding reads telemetry from a BYD car linked to a German BYD owner account.
+This binding reads telemetry from a BYD car linked to a German BYD account.
 Available telemetry and commands depend on the model, equipment and cloud account.
 Optional PIN-protected commands control supported vehicle functions.
 It connects directly to the European BYD cloud over HTTPS.
@@ -12,6 +12,8 @@ The Java bundle includes its protocol codec and runs inside openHAB.
 | --- | --- |
 | BYD ATTO 3 (EU, German account) | Tested: telemetry and remote commands |
 | Other BYD models | Untested. Login and core values (battery, range, odometer) are expected to work because they use the same cloud API. Doors, windows, tire pressure, charging schedule and commands may be missing or report `UNDEF`. |
+
+Cars shared through **Family and friends** can be selected with a German guest account. The owner controls guest permissions in the BYD app. Shared access does not guarantee live data or permission to use remote commands.
 
 Reports for other models are welcome as a GitHub issue. Please include the model, model year and which channels and commands work.
 
@@ -26,7 +28,7 @@ The binding targets Java 21 and is built against the openHAB Add-ons 5.2.x branc
 
 ## Installation
 
-1. Download the [binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
+1. Download the [binding JAR](dist/org.openhab.binding.bydvehicle-5.2.x-20261130-2.jar?raw=true) and copy it to the openHAB `addons` folder. On a Docker or QNAP installation, use the host folder mounted at `/openhab/addons`.
 1. Open **Settings → Things → + → BYD Car → BYD Car**.
 1. Enter the email address and password you use in the German BYD app. Leave **Vehicle Identification Number** empty if the account contains exactly one vehicle.
 1. Wait for the Thing to become **ONLINE**, open its **Channels** tab and link Items. Compare the battery level and the last vehicle report with the app.
@@ -41,7 +43,7 @@ Remote commands are disabled after upgrading until explicitly enabled in the Thi
 ## Supported Things and configuration
 
 Add the `car` Thing manually. The binding uses the authenticated account's vehicle list to select the car.
-The supported account type is an email/password owner account registered in Germany.
+The supported account type is an email/password account registered in Germany, either as the owner or as a guest with access to the selected car.
 
 | Parameter | Required | Meaning |
 | --- | --- | --- |
@@ -127,7 +129,8 @@ The binding signs in, selects the vehicle and requests a telemetry sample.
 If the cloud returns a request serial, it checks the result up to ten times at 1.5-second intervals.
 Linked Item refreshes reuse the latest local sample. Polling can wake the T-Box and draw power from the 12 V battery. If a stored interval is below five minutes, the binding logs a warning and uses five minutes automatically.
 
-- **Login rejected** — verify the owner credentials in the BYD app and check the clock on the openHAB host.
+- **Live data rejected (code 1001)** — login and the vehicle list can succeed even when live data is unavailable. For a shared car, check the guest permissions for the selected vehicle in the BYD app. The binding checks the alternative account role once after a role rejection. If both attempts fail, it reports the original error and skips further role switches for that endpoint during the session.
+- **Login rejected** — verify the account credentials in the BYD app and check the clock on the openHAB host.
 - **Check the vehicle VIN** — verify that the car appears in this account and enter its VIN if the account contains multiple vehicles.
 - **No usable sample** — check when the app last received a vehicle report. Automatic polling resumes after the configured interval.
 - **BYD code 1003** — check the system time on the openHAB host. The client uses the server date to compensate for clock differences over 30 seconds. A login rejected with code 1003 is retried once if that response changes the offset by more than 30 seconds. The new login uses the corrected request timestamp and the local system time for `serviceTime`. A clock error on a remote command trigger is returned immediately.

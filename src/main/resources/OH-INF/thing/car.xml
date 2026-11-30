@@ -3,7 +3,7 @@
 	bindingId="bydvehicle">
 	<thing-type id="car">
 		<label>BYD Car</label>
-		<description>Electric vehicle linked to a German BYD owner account.</description>
+		<description>Electric vehicle linked to a German BYD account.</description>
 		<channels>
 			<channel id="battery" typeId="battery"/>
 			<channel id="range" typeId="range"/>
@@ -44,7 +44,7 @@
 	</thing-type>
 	<thing-type id="atto3" listed="false">
 		<label>BYD Car</label>
-		<description>Electric vehicle linked to a German BYD owner account.</description>
+		<description>Electric vehicle linked to a German BYD account.</description>
 		<channels>
 			<channel id="battery" typeId="battery"/>
 			<channel id="range" typeId="range"/>

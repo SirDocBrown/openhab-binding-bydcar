@@ -28,6 +28,7 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 
 import com.google.gson.JsonObject;
 
@@ -76,10 +77,11 @@ final class BydProtocol {
         return inner;
     }
 
-    JsonObject tokenRequest(JsonObject inner, Session session, boolean vehicle) throws GeneralSecurityException {
+    JsonObject tokenRequest(JsonObject inner, Session session, @Nullable String userType)
+            throws GeneralSecurityException {
         JsonObject outer = common(session.userId(), inner.get("timeStamp").getAsString());
-        if (vehicle) {
-            outer.addProperty("userType", "0");
+        if (userType != null) {
+            outer.addProperty("userType", userType);
         }
         seal(outer, inner, session.signKey(), session.contentKey());
         return finish(outer);
