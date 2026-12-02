@@ -12,10 +12,20 @@ https://www.eclipse.org/legal/epl-2.0/.
 
 https://github.com/openhab/openhab-addons
 
-== Third-party content
+== Third-party Content
 
-The Java implementation is based on pyBYD 0.0.90. The Bangcle lookup table file is distributed unchanged from that release. Upstream describes its origin as libencrypt.so.
-https://github.com/jkaberg/pyBYD/tree/0.0.90
+pyBYD 0.0.90
+* License: MIT License (Copyright (c) 2026 Joel Kåberg)
+* Project: https://github.com/jkaberg/pyBYD
+* Source: https://github.com/jkaberg/pyBYD/tree/0.0.90
+
+The BYD cloud protocol implemented in this binding is based on pyBYD 0.0.90.
+The file src/main/resources/bangcle_tables.bin is distributed unchanged from that pyBYD release.
+According to pyBYD, its lookup tables were extracted from libencrypt.so, the native encryption
+library of the BYD mobile app. The tables are data used to encode and decode the transport
+envelope of the BYD cloud API; no code from libencrypt.so is included.
+
+License text of pyBYD:
 
 MIT License
 

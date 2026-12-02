@@ -61,6 +61,11 @@ final class Telemetry {
                 || number(data, "leftRearTirepressure") > 0 || number(data, "rightRearTirepressure") > 0);
     }
 
+    /**
+     * Maps a telemetry sample to channel states. As in pyBYD, missing values and the placeholder 0 that BYD reports
+     * for battery level, range, odometer and door locks while the car sleeps are left out, so that the channels keep
+     * their last known state.
+     */
     static Map<String, State> states(JsonObject data) {
         double soc = number(data, "elecPercent");
         double range = number(data, "enduranceMileage");
@@ -73,14 +78,14 @@ final class Telemetry {
             case 15 -> new StringType("IDLE");
             default -> UnDefType.UNDEF;
         };
-        Map<String, State> states = new HashMap<>(Map.of("battery",
-                soc >= 0 && soc <= 100 ? QuantityType.valueOf(soc, Units.PERCENT) : UnDefType.UNDEF, "range",
-                range >= 0 ? QuantityType.valueOf(range, KILO(SIUnits.METRE)) : UnDefType.UNDEF, "odometer",
-                distance >= 0 ? QuantityType.valueOf(distance, KILO(SIUnits.METRE)) : UnDefType.UNDEF, "chargingStatus",
-                charging, "lastReport",
-                time > 0 ? new DateTimeType(
-                        time < 100000000000L ? Instant.ofEpochSecond(time) : Instant.ofEpochMilli(time))
-                        : UnDefType.UNDEF));
+        Map<String, State> states = new HashMap<>();
+        states.put("battery", soc > 0 && soc <= 100 ? QuantityType.valueOf(soc, Units.PERCENT) : UnDefType.UNDEF);
+        states.put("range", range > 0 ? QuantityType.valueOf(range, KILO(SIUnits.METRE)) : UnDefType.UNDEF);
+        states.put("odometer", distance > 0 ? QuantityType.valueOf(distance, KILO(SIUnits.METRE)) : UnDefType.UNDEF);
+        states.put("chargingStatus", charging);
+        states.put("lastReport", time > 0
+                ? new DateTimeType(time < 100000000000L ? Instant.ofEpochSecond(time) : Instant.ofEpochMilli(time))
+                : UnDefType.UNDEF);
         for (String wheel : new String[] { "leftFront", "rightFront", "leftRear", "rightRear" }) {
             states.put(wheel + "Door", contact(number(data, wheel + "Door"), 0, 1));
             states.put(wheel + "Window", contact(number(data, wheel + "Window"), 1, 2));
@@ -92,6 +97,7 @@ final class Telemetry {
             states.put(wheel + "Pressure", pressure(data, pressure));
         }
         states.put("trunk", contact(number(data, data.has("backCover") ? "backCover" : "trunkLid"), 0, 1));
+        states.values().removeIf(UnDefType.UNDEF::equals);
         return states;
     }
 

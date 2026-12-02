@@ -1,33 +1,71 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<thing:thing-descriptions xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
-	bindingId="bydvehicle">
+<thing:thing-descriptions bindingId="bydvehicle"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
 	<thing-type id="car">
 		<label>BYD Car</label>
-		<description>Electric vehicle linked to a German BYD account.</description>
+		<description>Electric vehicle linked to a BYD app account in Europe.</description>
+		<semantic-equipment-tag>Car</semantic-equipment-tag>
 		<channels>
 			<channel id="battery" typeId="battery"/>
 			<channel id="range" typeId="range"/>
 			<channel id="odometer" typeId="odometer"/>
 			<channel id="chargingStatus" typeId="chargingStatus"/>
 			<channel id="lastReport" typeId="lastReport"/>
-			<channel id="leftFrontDoor" typeId="leftFrontDoor"/>
-			<channel id="leftFrontWindow" typeId="leftFrontWindow"/>
-			<channel id="leftFrontLock" typeId="leftFrontLock"/>
-			<channel id="leftFrontPressure" typeId="leftFrontPressure"/>
-			<channel id="rightFrontDoor" typeId="rightFrontDoor"/>
-			<channel id="rightFrontWindow" typeId="rightFrontWindow"/>
-			<channel id="rightFrontLock" typeId="rightFrontLock"/>
-			<channel id="rightFrontPressure" typeId="rightFrontPressure"/>
-			<channel id="leftRearDoor" typeId="leftRearDoor"/>
-			<channel id="leftRearWindow" typeId="leftRearWindow"/>
-			<channel id="leftRearLock" typeId="leftRearLock"/>
-			<channel id="leftRearPressure" typeId="leftRearPressure"/>
-			<channel id="rightRearDoor" typeId="rightRearDoor"/>
-			<channel id="rightRearWindow" typeId="rightRearWindow"/>
-			<channel id="rightRearLock" typeId="rightRearLock"/>
-			<channel id="rightRearPressure" typeId="rightRearPressure"/>
-			<channel id="trunk" typeId="trunk"/>
-			<channel id="location" typeId="location"/>
+			<channel id="leftFrontDoor" typeId="door">
+				<label>Front Left Door</label>
+			</channel>
+			<channel id="leftFrontWindow" typeId="window">
+				<label>Front Left Window</label>
+			</channel>
+			<channel id="leftFrontLock" typeId="lock">
+				<label>Front Left Door Locked</label>
+			</channel>
+			<channel id="leftFrontPressure" typeId="tirePressure">
+				<label>Front Left Tire Pressure</label>
+			</channel>
+			<channel id="rightFrontDoor" typeId="door">
+				<label>Front Right Door</label>
+			</channel>
+			<channel id="rightFrontWindow" typeId="window">
+				<label>Front Right Window</label>
+			</channel>
+			<channel id="rightFrontLock" typeId="lock">
+				<label>Front Right Door Locked</label>
+			</channel>
+			<channel id="rightFrontPressure" typeId="tirePressure">
+				<label>Front Right Tire Pressure</label>
+			</channel>
+			<channel id="leftRearDoor" typeId="door">
+				<label>Rear Left Door</label>
+			</channel>
+			<channel id="leftRearWindow" typeId="window">
+				<label>Rear Left Window</label>
+			</channel>
+			<channel id="leftRearLock" typeId="lock">
+				<label>Rear Left Door Locked</label>
+			</channel>
+			<channel id="leftRearPressure" typeId="tirePressure">
+				<label>Rear Left Tire Pressure</label>
+			</channel>
+			<channel id="rightRearDoor" typeId="door">
+				<label>Rear Right Door</label>
+			</channel>
+			<channel id="rightRearWindow" typeId="window">
+				<label>Rear Right Window</label>
+			</channel>
+			<channel id="rightRearLock" typeId="lock">
+				<label>Rear Right Door Locked</label>
+			</channel>
+			<channel id="rightRearPressure" typeId="tirePressure">
+				<label>Rear Right Tire Pressure</label>
+			</channel>
+			<channel id="trunk" typeId="door">
+				<label>Tailgate</label>
+			</channel>
+			<channel id="location" typeId="system.location"/>
 			<channel id="cableConnected" typeId="cableConnected"/>
 			<channel id="timeToFull" typeId="timeToFull"/>
 			<channel id="scheduleEnabled" typeId="scheduleEnabled"/>
@@ -37,205 +75,211 @@
 			<channel id="remoteCommand" typeId="remoteCommand"/>
 			<channel id="commandResult" typeId="commandResult"/>
 		</channels>
-		<properties>
-			<property name="thingTypeVersion">1</property>
-		</properties>
-		<config-description-ref uri="thing-type:bydvehicle:car"/>
+		<config-description>
+			<parameter-group name="account">
+				<label>Account</label>
+			</parameter-group>
+			<parameter-group name="control">
+				<label>Remote Commands</label>
+			</parameter-group>
+			<parameter name="email" type="text" required="true" groupName="account">
+				<context>email</context>
+				<label>Account Email</label>
+				<description>Email address of the BYD app account.</description>
+			</parameter>
+			<parameter name="password" type="text" required="true" groupName="account">
+				<context>password</context>
+				<label>Account Password</label>
+			</parameter>
+			<parameter name="vin" type="text" groupName="account">
+				<label>VIN</label>
+				<description>Vehicle identification number. Required when the account has more than one vehicle.</description>
+			</parameter>
+			<parameter name="refreshInterval" type="integer" min="5" unit="min" groupName="account">
+				<label>Refresh Interval</label>
+				<description>Time between telemetry requests. Each request wakes the vehicle's telematics unit.</description>
+				<default>15</default>
+			</parameter>
+			<parameter name="enableControl" type="boolean" groupName="control">
+				<label>Enable Remote Commands</label>
+				<description>Allow commands to be sent to the vehicle.</description>
+				<default>false</default>
+			</parameter>
+			<parameter name="controlPin" type="text" pattern="[0-9]{6}" groupName="control">
+				<context>password</context>
+				<label>Control PIN</label>
+				<description>Six-digit operation PIN configured in the BYD app.</description>
+			</parameter>
+			<parameter name="climateTemperature" type="integer" min="15" max="31" unit="Cel" groupName="control">
+				<label>Climate Temperature</label>
+				<description>Target cabin temperature for START_CLIMATE.</description>
+				<default>21</default>
+			</parameter>
+			<parameter name="climateDuration" type="integer" min="10" max="30" step="5" unit="min"
+				groupName="control">
+				<label>Climate Duration</label>
+				<description>Run time for START_CLIMATE.</description>
+				<default>15</default>
+			</parameter>
+		</config-description>
 	</thing-type>
-	<thing-type id="atto3" listed="false">
-		<label>BYD Car</label>
-		<description>Electric vehicle linked to a German BYD account.</description>
-		<channels>
-			<channel id="battery" typeId="battery"/>
-			<channel id="range" typeId="range"/>
-			<channel id="odometer" typeId="odometer"/>
-			<channel id="chargingStatus" typeId="chargingStatus"/>
-			<channel id="lastReport" typeId="lastReport"/>
-			<channel id="leftFrontDoor" typeId="leftFrontDoor"/>
-			<channel id="leftFrontWindow" typeId="leftFrontWindow"/>
-			<channel id="leftFrontLock" typeId="leftFrontLock"/>
-			<channel id="leftFrontPressure" typeId="leftFrontPressure"/>
-			<channel id="rightFrontDoor" typeId="rightFrontDoor"/>
-			<channel id="rightFrontWindow" typeId="rightFrontWindow"/>
-			<channel id="rightFrontLock" typeId="rightFrontLock"/>
-			<channel id="rightFrontPressure" typeId="rightFrontPressure"/>
-			<channel id="leftRearDoor" typeId="leftRearDoor"/>
-			<channel id="leftRearWindow" typeId="leftRearWindow"/>
-			<channel id="leftRearLock" typeId="leftRearLock"/>
-			<channel id="leftRearPressure" typeId="leftRearPressure"/>
-			<channel id="rightRearDoor" typeId="rightRearDoor"/>
-			<channel id="rightRearWindow" typeId="rightRearWindow"/>
-			<channel id="rightRearLock" typeId="rightRearLock"/>
-			<channel id="rightRearPressure" typeId="rightRearPressure"/>
-			<channel id="trunk" typeId="trunk"/>
-			<channel id="location" typeId="location"/>
-			<channel id="cableConnected" typeId="cableConnected"/>
-			<channel id="timeToFull" typeId="timeToFull"/>
-			<channel id="scheduleEnabled" typeId="scheduleEnabled"/>
-			<channel id="scheduleStart" typeId="scheduleStart"/>
-			<channel id="scheduleEnd" typeId="scheduleEnd"/>
-			<channel id="scheduleRepeat" typeId="scheduleRepeat"/>
-			<channel id="remoteCommand" typeId="remoteCommand"/>
-			<channel id="commandResult" typeId="commandResult"/>
-		</channels>
-		<properties>
-			<property name="thingTypeVersion">1</property>
-		</properties>
-		<config-description-ref uri="thing-type:bydvehicle:car"/>
-	</thing-type>
+
 	<channel-type id="battery">
 		<item-type unitHint="%">Number:Dimensionless</item-type>
 		<label>Battery Level</label>
 		<description>Reported traction battery state of charge.</description>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>StateOfCharge</tag>
+		</tags>
 		<state readOnly="true" pattern="%.0f %unit%"/>
 	</channel-type>
 	<channel-type id="range">
 		<item-type unitHint="km">Number:Length</item-type>
 		<label>Electric Range</label>
 		<description>Estimated remaining driving range.</description>
+		<tags>
+			<tag>Measurement</tag>
+		</tags>
 		<state readOnly="true" pattern="%.0f %unit%"/>
 	</channel-type>
 	<channel-type id="odometer">
 		<item-type unitHint="km">Number:Length</item-type>
 		<label>Odometer</label>
 		<description>Total distance driven.</description>
+		<tags>
+			<tag>Measurement</tag>
+		</tags>
 		<state readOnly="true" pattern="%.1f %unit%"/>
 	</channel-type>
 	<channel-type id="chargingStatus">
 		<item-type>String</item-type>
 		<label>Charging Status</label>
 		<description>Charging state reported by the vehicle.</description>
-		<state readOnly="true" pattern="%s"/>
+		<tags>
+			<tag>Status</tag>
+			<tag>Info</tag>
+		</tags>
+		<state readOnly="true">
+			<options>
+				<option value="NOT_CHARGING">Not Charging</option>
+				<option value="CHARGING">Charging</option>
+				<option value="SCHEDULED">Scheduled</option>
+				<option value="IDLE">Idle</option>
+			</options>
+		</state>
 	</channel-type>
 	<channel-type id="lastReport">
 		<item-type>DateTime</item-type>
 		<label>Last Vehicle Report</label>
 		<description>Time of the sample reported by the vehicle.</description>
+		<tags>
+			<tag>Status</tag>
+			<tag>Timestamp</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
-	<channel-type id="leftFrontDoor">
+	<channel-type id="door">
 		<item-type>Contact</item-type>
-		<label>Front Left Door</label>
+		<label>Door</label>
+		<description>Open state of a door or the tailgate.</description>
+		<tags>
+			<tag>Status</tag>
+			<tag>OpenState</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
-	<channel-type id="leftFrontWindow">
+	<channel-type id="window">
 		<item-type>Contact</item-type>
-		<label>Front Left Window</label>
+		<label>Window</label>
+		<description>Open state of a window.</description>
+		<tags>
+			<tag>Status</tag>
+			<tag>OpenState</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
-	<channel-type id="leftFrontLock">
+	<channel-type id="lock">
 		<item-type>Switch</item-type>
-		<label>Front Left Door Locked</label>
+		<label>Door Locked</label>
+		<description>ON when the door is locked.</description>
+		<tags>
+			<tag>Status</tag>
+			<tag>LockState</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
-	<channel-type id="leftFrontPressure">
+	<channel-type id="tirePressure">
 		<item-type unitHint="bar">Number:Pressure</item-type>
-		<label>Front Left Tire Pressure</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightFrontDoor">
-		<item-type>Contact</item-type>
-		<label>Front Right Door</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightFrontWindow">
-		<item-type>Contact</item-type>
-		<label>Front Right Window</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightFrontLock">
-		<item-type>Switch</item-type>
-		<label>Front Right Door Locked</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightFrontPressure">
-		<item-type unitHint="bar">Number:Pressure</item-type>
-		<label>Front Right Tire Pressure</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="leftRearDoor">
-		<item-type>Contact</item-type>
-		<label>Rear Left Door</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="leftRearWindow">
-		<item-type>Contact</item-type>
-		<label>Rear Left Window</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="leftRearLock">
-		<item-type>Switch</item-type>
-		<label>Rear Left Door Locked</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="leftRearPressure">
-		<item-type unitHint="bar">Number:Pressure</item-type>
-		<label>Rear Left Tire Pressure</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightRearDoor">
-		<item-type>Contact</item-type>
-		<label>Rear Right Door</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightRearWindow">
-		<item-type>Contact</item-type>
-		<label>Rear Right Window</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightRearLock">
-		<item-type>Switch</item-type>
-		<label>Rear Right Door Locked</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="rightRearPressure">
-		<item-type unitHint="bar">Number:Pressure</item-type>
-		<label>Rear Right Tire Pressure</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="trunk">
-		<item-type>Contact</item-type>
-		<label>Tailgate</label>
-		<state readOnly="true"/>
-	</channel-type>
-	<channel-type id="location">
-		<item-type>Location</item-type>
-		<label>GPS Position</label>
-		<state readOnly="true"/>
+		<label>Tire Pressure</label>
+		<description>Tire pressure in the unit reported by the vehicle.</description>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Pressure</tag>
+		</tags>
+		<state readOnly="true" pattern="%.1f %unit%"/>
 	</channel-type>
 	<channel-type id="cableConnected">
 		<item-type>Switch</item-type>
 		<label>Charging Cable Connected</label>
+		<tags>
+			<tag>Status</tag>
+			<tag>Power</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="timeToFull">
 		<item-type unitHint="min">Number:Time</item-type>
 		<label>Time to Full Charge</label>
+		<tags>
+			<tag>Measurement</tag>
+			<tag>Duration</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="scheduleEnabled">
 		<item-type>Switch</item-type>
 		<label>Charge Schedule Enabled</label>
+		<tags>
+			<tag>Status</tag>
+			<tag>Enabled</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="scheduleStart">
 		<item-type>String</item-type>
 		<label>Scheduled Charge Start</label>
+		<tags>
+			<tag>Status</tag>
+			<tag>Info</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="scheduleEnd">
 		<item-type>String</item-type>
 		<label>Scheduled Charge End</label>
+		<tags>
+			<tag>Status</tag>
+			<tag>Info</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="scheduleRepeat">
 		<item-type>String</item-type>
 		<label>Charge Schedule Repeat</label>
+		<tags>
+			<tag>Status</tag>
+			<tag>Info</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 	<channel-type id="remoteCommand">
 		<item-type>String</item-type>
 		<label>Remote Command</label>
+		<description>Sends a command to the vehicle. Requires enabled remote commands.</description>
+		<tags>
+			<tag>Control</tag>
+		</tags>
 		<command>
 			<options>
 				<option value="START_CLIMATE">Start Climate</option>
@@ -251,6 +295,11 @@
 	<channel-type id="commandResult">
 		<item-type>String</item-type>
 		<label>Last Command Result</label>
+		<description>Outcome of the last remote command.</description>
+		<tags>
+			<tag>Status</tag>
+			<tag>Info</tag>
+		</tags>
 		<state readOnly="true"/>
 	</channel-type>
 </thing:thing-descriptions>

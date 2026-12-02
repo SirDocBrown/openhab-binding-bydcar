@@ -18,7 +18,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 /**
- * Owner commands supported by the binding.
+ * Remote commands supported by the binding and their BYD command types.
  *
  * @author Andreas Rothstein - Initial contribution
  */
@@ -37,10 +37,10 @@ enum RemoteAction {
         this.wireName = wireName;
     }
 
+    /**
+     * Builds the immediate climate start parameters for a target of 15 to 31 °C and 10 to 30 minutes.
+     */
     static JsonObject climateParams(int temperature, int minutes) {
-        if (temperature < 15 || temperature > 31 || minutes < 10 || minutes > 30 || minutes % 5 != 0) {
-            throw new IllegalArgumentException("Unsupported climate settings");
-        }
         JsonObject params = new JsonObject();
         params.addProperty("airAccuracy", 1);
         params.addProperty("airConditioningMode", 1);
@@ -53,26 +53,20 @@ enum RemoteAction {
         return params;
     }
 
+    /**
+     * Maps a command acknowledgement or result to PENDING, CONFIRMED or REJECTED, as pyBYD does: a
+     * {@code controlState} other than 0 is final (1 confirmed, otherwise rejected); otherwise {@code res} 1 is pending,
+     * 2 and 4 are confirmed and other values from 3 upwards are rejected.
+     */
     static String outcome(JsonObject result) {
-        if ("false".equalsIgnoreCase(Telemetry.text(result, "success"))) {
-            String state = Telemetry.text(result, "controlState");
-            if ("2".equals(state) || "3".equals(Telemetry.text(result, "res"))) {
-                return "REJECTED";
-            }
-            return "PENDING";
-        }
         String state = Telemetry.text(result, "controlState");
-        if (!state.isEmpty()) {
-            return switch (state) {
-                case "1" -> "CONFIRMED";
-                case "2" -> "REJECTED";
-                default -> "PENDING";
-            };
+        if (!state.isEmpty() && !"0".equals(state)) {
+            return "1".equals(state) ? "CONFIRMED" : "REJECTED";
         }
-        return switch (Telemetry.text(result, "res")) {
-            case "2", "4" -> "CONFIRMED";
-            case "3" -> "REJECTED";
-            default -> "PENDING";
-        };
+        double res = Telemetry.number(result, "res");
+        if (res == 2 || res == 4) {
+            return "CONFIRMED";
+        }
+        return res >= 3 ? "REJECTED" : "PENDING";
     }
 }

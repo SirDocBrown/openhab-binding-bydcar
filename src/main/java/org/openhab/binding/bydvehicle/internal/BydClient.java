@@ -38,78 +38,53 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * Cloud client for a German BYD account and one electric vehicle.
+ * Client for the European BYD cloud, bound to one account and one vehicle.
+ *
+ * <p>
+ * Uses the JDK HTTP client instead of the shared Jetty client: openHAB 5.2 ships Jetty 9.4 and later 5.x releases
+ * ship Jetty 12, whose client APIs are incompatible. The JDK client keeps one build working across both.
  *
  * @author Andreas Rothstein - Initial contribution
  */
 @NonNullByDefault
 final class BydClient {
     private static final String API = "https://dilinkappoversea-eu.byd.auto";
-    private static final Set<String> EXPIRED = Set.of("1002", "1011", "1030", "3001", "3003");
     private static final String LOGIN = "/app/account/login";
     private static final String CONTROL_TRIGGER = "/control/remoteControl";
+    private static final Set<String> EXPIRED = Set.of("1002", "1011", "1030", "3001", "3003");
+    // A remote command reaches the cloud at most twice, and a repeat only follows an explicit cloud rejection.
+    private static final int MAX_TRIGGER_SENDS = 2;
+
     private final Logger logger = LoggerFactory.getLogger(BydClient.class);
-    private long clockOffset;
     private final HttpClient http;
     private final BydProtocol protocol;
     private final Bangcle codec;
     private final String requestedVin;
+
     private @Nullable Session session;
     private String vin = "";
     private boolean guest;
-    // A session selects exactly one VIN. An endpoint here has already failed with both roles.
+    // Endpoints that were refused with both account roles during this session.
     private final Set<String> failedRoleSwitches = new HashSet<>();
-    private String verifiedKey = "";
+    private String verifiedPin = "";
+    private long clockOffset;
+    private int triggerSends;
 
-    BydClient(String email, String password, String requestedVin) throws GeneralSecurityException, IOException {
-        this(email, password, requestedVin, null);
-    }
-
-    BydClient(String email, String password, String requestedVin, @Nullable HttpClient supplied)
+    BydClient(String email, String password, String requestedVin, HttpClient http)
             throws GeneralSecurityException, IOException {
         this.protocol = new BydProtocol(email, password);
         this.codec = new Bangcle();
         this.requestedVin = requestedVin;
-        this.http = supplied != null ? supplied
-                : HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
-                        .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)).build();
+        this.http = http;
+    }
+
+    static HttpClient newHttpClient() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+                .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER)).build();
     }
 
     void stop() {
         http.shutdownNow();
-    }
-
-    private JsonObject login() throws GeneralSecurityException, IOException, InterruptedException {
-        return post(LOGIN, protocol.login(now()), protocol.loginKey()).getAsJsonObject().getAsJsonObject("token");
-    }
-
-    private Session authenticate() throws GeneralSecurityException, IOException, InterruptedException {
-        Session active = session;
-        if (active == null) {
-            long previousOffset = clockOffset;
-            JsonObject token;
-            try {
-                token = login();
-            } catch (BydApiException e) {
-                if (!"1003".equals(e.code) || Math.abs(clockOffset - previousOffset) <= 30_000) {
-                    throw e;
-                }
-                logger.debug("Retrying BYD login with corrected request timestamp");
-                token = login();
-            }
-            active = new Session(required(token, "userId"), BydProtocol.md5(required(token, "signToken")),
-                    BydProtocol.md5(required(token, "encryToken")));
-            session = active;
-        }
-        if (vin.isEmpty()) {
-            JsonObject query = protocol.tokenRequest(protocol.base(now()), active, null);
-            JsonElement cars = post("/app/account/getAllListByUserId", query, active.contentKey());
-            JsonObject selected = selectVehicle(cars, requestedVin);
-            vin = required(selected, "vin");
-            guest = isGuest(selected);
-            logger.debug("Selected BYD vehicle from account list: guest={}", guest);
-        }
-        return active;
     }
 
     synchronized JsonObject read(String serial) throws GeneralSecurityException, IOException, InterruptedException {
@@ -119,11 +94,12 @@ final class BydClient {
             fields.addProperty("requestSerial", serial);
         }
         String endpoint = serial.isEmpty() ? "vehicleRealTimeRequest" : "vehicleRealTimeResult";
-        return retry(replayedTrigger -> vehicleRequest("/vehicleInfo/vehicle/" + endpoint, fields, true));
+        return retry(() -> vehicleRequest("/vehicleInfo/vehicle/" + endpoint, fields, true));
     }
 
     synchronized JsonObject charging() throws GeneralSecurityException, IOException, InterruptedException {
-        return retry(replayedTrigger -> vehicleRequest("/control/smartCharge/homePage", new JsonObject(), false));
+        // Guests must not declare their role on this endpoint.
+        return retry(() -> vehicleRequest("/control/smartCharge/homePage", new JsonObject(), false));
     }
 
     synchronized JsonObject gps(String serial) throws GeneralSecurityException, IOException, InterruptedException {
@@ -131,92 +107,119 @@ final class BydClient {
         if (!serial.isEmpty()) {
             fields.addProperty("requestSerial", serial);
         }
-        return retry(replayedTrigger -> vehicleRequest(
-                serial.isEmpty() ? "/control/getGpsInfo" : "/control/getGpsInfoResult", fields, true));
+        String endpoint = serial.isEmpty() ? "/control/getGpsInfo" : "/control/getGpsInfoResult";
+        return retry(() -> vehicleRequest(endpoint, fields, true));
     }
 
+    /**
+     * Sends a remote command when {@code serial} is empty, otherwise polls the result of the command with that serial.
+     */
     synchronized JsonObject control(RemoteAction action, String pinHash, int temperature, int minutes, String serial)
             throws GeneralSecurityException, IOException, InterruptedException {
-        return retry(replayedTrigger -> controlRequest(action, pinHash, temperature, minutes, serial, replayedTrigger));
-    }
-
-    private JsonObject controlRequest(RemoteAction action, String pinHash, int temperature, int minutes, String serial,
-            boolean replayedTrigger) throws GeneralSecurityException, IOException, InterruptedException {
-        authenticate();
-        if (serial.isEmpty() && !pinHash.equals(verifiedKey)) {
-            JsonObject verification = new JsonObject();
-            BydProtocol.put(verification, "functionType", "remoteControl", "commandPwd", pinHash);
-            JsonObject verified = vehicleRequest("/vehicle/vehicleswitch/verifyControlPassword", verification, false);
-            if (verified.has("ok") && !"true".equalsIgnoreCase(Telemetry.text(verified, "ok"))) {
-                throw new PinRejectedException();
-            }
-            verifiedKey = pinHash;
-        }
         JsonObject fields = new JsonObject();
         BydProtocol.put(fields, "commandType", action.wireName, "commandPwd", serial.isEmpty() ? pinHash : "");
-        if (serial.isEmpty()) {
-            if (action == RemoteAction.START_CLIMATE) {
-                fields.addProperty("controlParamsMap", RemoteAction.climateParams(temperature, minutes).toString());
-            }
-        } else {
+        if (!serial.isEmpty()) {
             fields.addProperty("requestSerial", serial);
+            return retry(() -> vehicleRequest("/control/remoteControlResult", fields, true));
         }
-        return vehicleRequest(serial.isEmpty() ? CONTROL_TRIGGER : "/control/remoteControlResult", fields, true,
-                !replayedTrigger);
+        if (action == RemoteAction.START_CLIMATE) {
+            fields.addProperty("controlParamsMap", RemoteAction.climateParams(temperature, minutes).toString());
+        }
+        triggerSends = 0;
+        return retry(() -> {
+            verifyPin(pinHash);
+            return vehicleRequest(CONTROL_TRIGGER, fields, true);
+        });
     }
 
-    private JsonObject vehicleRequest(String endpoint, JsonObject fields, boolean vehicle)
-            throws GeneralSecurityException, IOException, InterruptedException {
-        return vehicleRequest(endpoint, fields, vehicle, true);
+    private void verifyPin(String pinHash) throws GeneralSecurityException, IOException, InterruptedException {
+        if (pinHash.equals(verifiedPin)) {
+            return;
+        }
+        JsonObject verification = new JsonObject();
+        BydProtocol.put(verification, "functionType", "remoteControl", "commandPwd", pinHash);
+        JsonObject verified = vehicleRequest("/vehicle/vehicleswitch/verifyControlPassword", verification, false);
+        if (verified.has("ok") && !"true".equalsIgnoreCase(Telemetry.text(verified, "ok"))) {
+            throw new PinRejectedException();
+        }
+        verifiedPin = pinHash;
     }
 
-    private JsonObject vehicleRequest(String endpoint, JsonObject fields, boolean vehicle, boolean allowRoleSwitch)
+    private Session authenticate() throws GeneralSecurityException, IOException, InterruptedException {
+        Session active = session;
+        if (active == null) {
+            JsonObject token = object(object(post(LOGIN, protocol.login(now()), protocol.loginKey())).get("token"));
+            active = new Session(required(token, "userId"), BydProtocol.md5(required(token, "signToken")),
+                    BydProtocol.md5(required(token, "encryToken")));
+            session = active;
+        }
+        if (vin.isEmpty()) {
+            JsonObject query = protocol.tokenRequest(protocol.base(now()), active, null);
+            JsonObject selected = selectVehicle(post("/app/account/getAllListByUserId", query, active.contentKey()),
+                    requestedVin);
+            vin = required(selected, "vin");
+            guest = isGuest(selected);
+            logger.debug("Selected BYD vehicle from account list: guest={}", guest);
+        }
+        return active;
+    }
+
+    /**
+     * Posts a vehicle request. Requests that reach the car carry the account role ({@code userType}). If the cloud
+     * refuses the role, the request is repeated once with the other role, as pyBYD does: 1001 means a guest did not
+     * declare itself, 8003 means an owner claimed to be a guest.
+     */
+    private JsonObject vehicleRequest(String endpoint, JsonObject fields, boolean declareRole)
             throws GeneralSecurityException, IOException, InterruptedException {
         Session active = authenticate();
         String timestamp = now();
         try {
-            return postVehicle(endpoint, fields, active, timestamp, vehicle ? userType(guest) : null);
+            return postVehicle(endpoint, fields, active, timestamp, declareRole ? userType(guest) : null);
         } catch (BydApiException first) {
-            if (!vehicle || !allowRoleSwitch || !(guest ? "8003" : "1001").equals(first.code)
-                    || failedRoleSwitches.contains(endpoint)) {
+            if (!declareRole || !wrongRole(first, guest) || failedRoleSwitches.contains(endpoint)
+                    || !maySend(endpoint)) {
                 throw first;
             }
-            String nextTimestamp = now();
-            if (timestamp.equals(nextTimestamp)) {
-                nextTimestamp = Long.toString(Long.parseLong(timestamp) + 1);
-            }
-            JsonObject response;
             failedRoleSwitches.add(endpoint);
+            String retryTime = now();
+            if (retryTime.equals(timestamp)) {
+                // Random and timestamp of a request are single-use.
+                retryTime = Long.toString(Long.parseLong(timestamp) + 1);
+            }
             try {
-                response = postVehicle(endpoint, fields, active, nextTimestamp, userType(!guest));
+                JsonObject response = postVehicle(endpoint, fields, active, retryTime, userType(!guest));
+                switchRole(endpoint);
+                return response;
             } catch (SessionExpiredException expired) {
-                expired.triggerRetried = expired.triggerRejected;
                 throw expired;
             } catch (BydApiException second) {
-                if ((guest ? "1001" : "8003").equals(second.code)) {
+                if (wrongRole(second, !guest)) {
                     first.addSuppressed(second);
                     throw first;
                 }
-                rememberRoleSwitch(endpoint);
+                // Any other answer passed the role check, so the other role is correct.
+                switchRole(endpoint);
                 throw second;
-            } catch (IOException | GeneralSecurityException | RuntimeException second) {
-                first.addSuppressed(second);
-                first.deliveryUncertain = true;
-                throw first;
             }
-            rememberRoleSwitch(endpoint);
-            return response;
         }
     }
 
-    private void rememberRoleSwitch(String endpoint) {
+    private static boolean wrongRole(BydApiException e, boolean sentAsGuest) {
+        return (sentAsGuest ? "8003" : "1001").equals(e.code);
+    }
+
+    private void switchRole(String endpoint) {
         failedRoleSwitches.remove(endpoint);
         guest = !guest;
-        logger.debug("Corrected BYD userType for {}: guest={}", endpoint, guest);
+        logger.debug("Corrected BYD account role for {}: guest={}", endpoint, guest);
     }
 
     private static String userType(boolean guest) {
         return guest ? "1" : "0";
+    }
+
+    private boolean maySend(String endpoint) {
+        return !CONTROL_TRIGGER.equals(endpoint) || triggerSends < MAX_TRIGGER_SENDS;
     }
 
     private JsonObject postVehicle(String endpoint, JsonObject fields, Session active, String timestamp,
@@ -224,7 +227,11 @@ final class BydClient {
         JsonObject inner = protocol.base(timestamp);
         inner.addProperty("vin", vin);
         fields.entrySet().forEach(entry -> inner.add(entry.getKey(), entry.getValue()));
-        return post(endpoint, protocol.tokenRequest(inner, active, userType), active.contentKey()).getAsJsonObject();
+        if (CONTROL_TRIGGER.equals(endpoint)) {
+            triggerSends++;
+        }
+        JsonElement response = post(endpoint, protocol.tokenRequest(inner, active, userType), active.contentKey());
+        return response.isJsonObject() ? response.getAsJsonObject() : new JsonObject();
     }
 
     static boolean isGuest(JsonObject car) {
@@ -237,7 +244,7 @@ final class BydClient {
             try {
                 return value.getAsBigDecimal().signum();
             } catch (NumberFormatException ignored) {
-                // Missing or malformed authorization metadata gives no indication of a shared vehicle.
+                // Malformed authorization metadata gives no indication of a shared vehicle.
             }
         }
         return 0;
@@ -247,10 +254,13 @@ final class BydClient {
         if (!cars.isJsonArray()) {
             throw new IOException("Unexpected vehicle list");
         }
+        int count = cars.getAsJsonArray().size();
         for (JsonElement entry : cars.getAsJsonArray()) {
-            String candidate = required(entry.getAsJsonObject(), "vin");
-            if (candidate.equalsIgnoreCase(requested) || (requested.isEmpty() && cars.getAsJsonArray().size() == 1)) {
-                return entry.getAsJsonObject();
+            if (entry.isJsonObject()) {
+                JsonObject car = entry.getAsJsonObject();
+                if (required(car, "vin").equalsIgnoreCase(requested) || (requested.isEmpty() && count == 1)) {
+                    return car;
+                }
             }
         }
         throw new SetupException("Check the vehicle VIN and its assignment to the BYD account.");
@@ -258,6 +268,13 @@ final class BydClient {
 
     private String now() {
         return Long.toString(System.currentTimeMillis() + clockOffset);
+    }
+
+    private static JsonObject object(@Nullable JsonElement value) throws IOException {
+        if (value == null || !value.isJsonObject()) {
+            throw new IOException("Unexpected BYD response");
+        }
+        return value.getAsJsonObject();
     }
 
     private static String required(JsonObject source, String name) throws IOException {
@@ -283,34 +300,36 @@ final class BydClient {
         if (response.statusCode() != 200) {
             throw new IOException("BYD returned HTTP " + response.statusCode());
         }
-        String decoded = codec.decode(required(JsonParser.parseString(response.body()).getAsJsonObject(), "response"))
-                .strip();
-        JsonObject result = JsonParser.parseString(decoded.startsWith("F{") ? decoded.substring(1) : decoded)
-                .getAsJsonObject();
+        String decoded = codec.decode(required(object(JsonParser.parseString(response.body())), "response")).strip();
+        JsonObject result = object(JsonParser.parseString(decoded.startsWith("F{") ? decoded.substring(1) : decoded));
         String code = required(result, "code");
         String safeCode = code.matches("[0-9]{1,8}") ? code : "unknown";
         logger.debug("BYD endpoint {} returned code {}", endpoint, safeCode);
-        if (!"0".equals(code)) {
-            if (EXPIRED.contains(code)) {
-                verifiedKey = "";
-                session = null;
-                vin = "";
-                guest = false;
-                failedRoleSwitches.clear();
-                if (!LOGIN.equals(endpoint)) {
-                    throw new SessionExpiredException(safeCode, CONTROL_TRIGGER.equals(endpoint));
-                }
+        if ("0".equals(code)) {
+            // Some endpoints, such as the PIN verification, confirm success without a payload.
+            JsonElement data = result.get("respondData");
+            if (data == null || !data.isJsonPrimitive() || data.getAsString().isBlank()) {
+                return new JsonObject();
             }
-            if ("1003".equals(code) && Math.abs(previousOffset - clockOffset) > 30_000 && !LOGIN.equals(endpoint)
-                    && !CONTROL_TRIGGER.equals(endpoint)) {
-                throw new ClockAdjustedException();
-            }
-            if ("1001".equals(code) && "/vehicleInfo/vehicle/vehicleRealTimeRequest".equals(endpoint)) {
-                throw new BydApiException(safeCode, "@text/live-data-unavailable");
-            }
-            throw new BydApiException(safeCode);
+            String plain = BydProtocol.decrypt(data.getAsString(), key);
+            return plain.isBlank() ? new JsonObject() : JsonParser.parseString(plain);
         }
-        return JsonParser.parseString(BydProtocol.decrypt(required(result, "respondData"), key));
+        if (EXPIRED.contains(code)) {
+            session = null;
+            vin = "";
+            guest = false;
+            failedRoleSwitches.clear();
+            verifiedPin = "";
+            if (!LOGIN.equals(endpoint)) {
+                throw new SessionExpiredException(safeCode, endpoint);
+            }
+        }
+        // A trigger is never repeated after a clock error, all other requests are repeated once.
+        if ("1003".equals(code) && Math.abs(clockOffset - previousOffset) > 30_000
+                && !CONTROL_TRIGGER.equals(endpoint)) {
+            throw new ClockAdjustedException();
+        }
+        throw new BydApiException(safeCode);
     }
 
     private void adjustClock(String date) {
@@ -325,50 +344,47 @@ final class BydClient {
 
     @FunctionalInterface
     private interface Request {
-        JsonObject execute(boolean replayedTrigger) throws IOException, GeneralSecurityException, InterruptedException;
+        JsonObject execute() throws IOException, GeneralSecurityException, InterruptedException;
     }
 
+    /**
+     * Runs a request and repeats it once after the session expired or the clock offset was corrected.
+     */
     private JsonObject retry(Request request) throws IOException, GeneralSecurityException, InterruptedException {
         try {
-            return request.execute(false);
+            return request.execute();
         } catch (SessionExpiredException e) {
-            if (e.triggerRetried) {
+            if (!maySend(e.endpoint)) {
                 throw e;
             }
             logger.debug("Retrying BYD request after code {}", e.code);
-            return request.execute(e.triggerRejected);
+            return request.execute();
         } catch (ClockAdjustedException e) {
-            logger.debug("Retrying BYD request after code {}", e.code);
-            return request.execute(false);
+            logger.debug("Retrying BYD request with corrected clock");
+            return request.execute();
         }
     }
 
+    /**
+     * The cloud answered with an error code, so the request was not executed.
+     */
     static class BydApiException extends IOException {
         private static final long serialVersionUID = 1L;
         final String code;
 
-        boolean deliveryUncertain;
-
         BydApiException(String code) {
-            this(code, "BYD rejected the request (code " + code + ")."
-                    + ("1003".equals(code) ? " Check system time." : ""));
-        }
-
-        BydApiException(String code, String message) {
-            super(message);
+            super("BYD rejected the request (code " + code + ")." + ("1003".equals(code) ? " Check system time." : ""));
             this.code = code;
         }
     }
 
     private static final class SessionExpiredException extends BydApiException {
         private static final long serialVersionUID = 1L;
+        final String endpoint;
 
-        final boolean triggerRejected;
-        boolean triggerRetried;
-
-        SessionExpiredException(String code, boolean triggerRejected) {
+        SessionExpiredException(String code, String endpoint) {
             super(code);
-            this.triggerRejected = triggerRejected;
+            this.endpoint = endpoint;
         }
     }
 

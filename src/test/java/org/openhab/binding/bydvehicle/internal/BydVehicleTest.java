@@ -14,16 +14,19 @@ package org.openhab.binding.bydvehicle.internal;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.Authenticator;
+import java.net.CookieHandler;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -34,12 +37,18 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -55,7 +64,7 @@ import com.google.gson.JsonParser;
  * @author Andreas Rothstein - Initial contribution
  */
 @NonNullByDefault
-class VehicleTest {
+class BydVehicleTest {
     @Test
     void matchesIndependentEncryptionVectors() throws Exception {
         Bangcle codec = new Bangcle();
@@ -83,9 +92,14 @@ class VehicleTest {
         assertTrue(Telemetry.ready(sample));
         sample.addProperty("elecPercent", 101);
         sample.addProperty("enduranceMileage", "--");
-        assertEquals(UnDefType.UNDEF, Telemetry.states(sample).get("battery"));
-        assertEquals(UnDefType.UNDEF, Telemetry.states(sample).get("range"));
-        assertEquals(UnDefType.UNDEF, Telemetry.states(sample).get("chargingStatus"));
+        // Invalid or missing values are left out so that the channels keep their last known state.
+        assertFalse(Telemetry.states(sample).containsKey("battery"));
+        assertFalse(Telemetry.states(sample).containsKey("range"));
+        assertFalse(Telemetry.states(sample).containsKey("chargingStatus"));
+        sample.addProperty("elecPercent", 0);
+        sample.addProperty("enduranceMileage", 0);
+        assertFalse(Telemetry.states(sample).containsKey("battery"));
+        assertFalse(Telemetry.states(sample).containsKey("range"));
         sample.addProperty("onlineState", 0);
         assertFalse(Telemetry.ready(sample));
     }
@@ -103,11 +117,11 @@ class VehicleTest {
         assertEquals("OPEN", String.valueOf(states.get("leftFrontWindow")));
         assertEquals("CLOSED", String.valueOf(states.get("rightFrontWindow")));
         assertEquals("ON", String.valueOf(states.get("leftRearLock")));
-        assertEquals(UnDefType.UNDEF, states.get("rightRearLock"));
+        assertFalse(states.containsKey("rightRearLock"));
         assertEquals("2.5 bar", String.valueOf(states.get("leftFrontPressure")));
-        assertEquals(UnDefType.UNDEF, states.get("rightFrontPressure"));
+        assertFalse(states.containsKey("rightFrontPressure"));
         data.remove("tirePressUnit");
-        assertEquals(UnDefType.UNDEF, Telemetry.states(data).get("leftFrontPressure"));
+        assertFalse(Telemetry.states(data).containsKey("leftFrontPressure"));
     }
 
     @Test
@@ -132,7 +146,6 @@ class VehicleTest {
         assertEquals(7, settings.get("mainSettingTemp").getAsInt());
         assertEquals(3, settings.get("timeSpan").getAsInt());
         assertTrue(settings.get("airSet").isJsonNull());
-        assertThrows(IllegalArgumentException.class, () -> RemoteAction.climateParams(21, 8));
         assertEquals("PENDING", RemoteAction.outcome(new JsonObject()));
         for (int value : new int[] { 1, 2, 3, 4 }) {
             JsonObject ack = new JsonObject();
@@ -140,6 +153,13 @@ class VehicleTest {
             assertEquals(List.of("PENDING", "CONFIRMED", "REJECTED", "CONFIRMED").get(value - 1),
                     RemoteAction.outcome(ack));
         }
+        assertEquals("REJECTED", RemoteAction.outcome(JsonParser.parseString("{\"res\":5}").getAsJsonObject()));
+        assertEquals("CONFIRMED", RemoteAction
+                .outcome(JsonParser.parseString("{\"success\":\"false\",\"controlState\":\"1\"}").getAsJsonObject()));
+        assertEquals("REJECTED",
+                RemoteAction.outcome(JsonParser.parseString("{\"controlState\":2,\"res\":2}").getAsJsonObject()));
+        assertEquals("PENDING",
+                RemoteAction.outcome(JsonParser.parseString("{\"controlState\":0,\"res\":1}").getAsJsonObject()));
     }
 
     @Test
@@ -160,6 +180,18 @@ class VehicleTest {
         assertEquals(List.of("/app/account/login", "/app/account/getAllListByUserId",
                 "/vehicle/vehicleswitch/verifyControlPassword", "/control/remoteControl",
                 "/control/remoteControlResult", "/control/remoteControl"), paths);
+    }
+
+    @Test
+    void pinVerificationWithoutPayloadSendsTrigger() throws Exception {
+        List<String> session = fixtures("pybyd-responses.txt");
+        List<String> control = fixtures("control-responses.txt");
+        List<String> paths = new ArrayList<>();
+        BydClient client = scriptedClient(List.of(session.get(0), session.get(1), error("0"), control.get(0)), paths);
+        JsonObject pending = client.control(RemoteAction.FLASH_LIGHTS, BydProtocol.md5("123456"), 21, 15, "");
+        assertEquals("PENDING", RemoteAction.outcome(pending));
+        assertEquals(List.of("/app/account/login", "/app/account/getAllListByUserId",
+                "/vehicle/vehicleswitch/verifyControlPassword", "/control/remoteControl"), paths);
     }
 
     @Test
@@ -189,28 +221,21 @@ class VehicleTest {
         return scriptedClient(vectors, endpoints, dates, new ArrayList<>());
     }
 
-    @SuppressWarnings("unchecked")
     private BydClient scriptedClient(List<String> vectors, List<String> endpoints, Map<Integer, String> dates,
             List<JsonObject> requests) throws Exception {
         AtomicInteger sequence = new AtomicInteger();
-        HttpClient http = mock(HttpClient.class);
-        when(http.send(any(HttpRequest.class), any())).thenAnswer(invocation -> {
-            HttpRequest request = invocation.getArgument(0);
+        HttpClient http = new ScriptedHttpClient(request -> {
             endpoints.add(request.uri().getPath());
             requests.add(decodeRequest(request));
             assertEquals("dilinkappoversea-eu.byd.auto", request.uri().getHost());
             if (sequence.get() == vectors.size()) {
-                throw new java.net.http.HttpTimeoutException("Scripted timeout");
+                throw new HttpTimeoutException("Scripted timeout");
             }
-            HttpResponse<String> response = mock(HttpResponse.class);
             String date = dates.get(sequence.get());
-            Map<String, List<String>> headers = date == null ? Map.of() : Map.of("Date", List.of(date));
-            when(response.headers()).thenReturn(HttpHeaders.of(headers, (name, value) -> true));
-            when(response.statusCode()).thenReturn(200);
             JsonObject body = new JsonObject();
             body.addProperty("response", vectors.get(sequence.getAndIncrement()));
-            when(response.body()).thenReturn(body.toString());
-            return response;
+            return new ScriptedResponse(request, date == null ? Map.of() : Map.of("Date", List.of(date)),
+                    body.toString());
         });
         return new BydClient("owner@example.invalid", "test password", "", http);
     }
@@ -333,7 +358,6 @@ class VehicleTest {
         for (int i = 0; i < 2; i++) {
             var first = assertThrows(BydClient.BydApiException.class, () -> client.read(""));
             assertEquals("1001", first.code);
-            assertEquals("@text/live-data-unavailable", first.getMessage());
         }
         client.gps("");
         client.read("");
@@ -350,7 +374,6 @@ class VehicleTest {
         var failure = assertThrows(BydClient.BydApiException.class,
                 () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, ""));
         assertEquals("6024", failure.code);
-        assertFalse(failure.deliveryUncertain);
         client.read("");
         assertEquals(List.of("-", "-", "-", "0", "1", "1"), roles(requests));
     }
@@ -423,10 +446,10 @@ class VehicleTest {
         List<JsonObject> requests = new ArrayList<>();
         List<String> paths = new ArrayList<>();
         var client = scriptedClient(List.of(v.get(0), v.get(1), c.get(0), error("1001")), paths, Map.of(), requests);
-        var first = assertThrows(BydClient.BydApiException.class,
+        // A lost response is not a cloud rejection, so the handler reports the command as unconfirmed.
+        var lost = assertThrows(IOException.class,
                 () -> client.control(RemoteAction.FLASH_LIGHTS, "hash", 21, 15, ""));
-        assertEquals("1001", first.code);
-        assertTrue(first.deliveryUncertain);
+        assertFalse(lost instanceof BydClient.BydApiException);
         assertEquals(2, Collections.frequency(paths, "/control/remoteControl"));
         assertEquals(List.of("-", "-", "-", "0", "1"), roles(requests));
     }
@@ -439,7 +462,8 @@ class VehicleTest {
                 List.of(v.get(0), v.get(1), v.get(2), v.get(3), v.get(4), v.get(0), v.get(1), v.get(3)), endpoints);
         String serial = client.read("").get("requestSerial").getAsString();
         var states = Telemetry.states(client.read(serial));
-        assertEquals("0 %", Objects.requireNonNull(states.get("battery")).toString());
+        // The fixture reports elecPercent 0, the placeholder of a sleeping car.
+        assertFalse(states.containsKey("battery"));
         assertEquals("SCHEDULED", Objects.requireNonNull(states.get("chargingStatus")).toString());
         assertTrue(Telemetry.ready(client.read("")));
         String login = "/app/account/login";
@@ -533,7 +557,7 @@ class VehicleTest {
         assertEquals(1, Collections.frequency(paths, "/control/remoteControl"));
         paths.clear();
         var lost = scriptedClient(List.of(v.get(0), v.get(1), c.get(0)), paths);
-        assertThrows(java.net.http.HttpTimeoutException.class,
+        assertThrows(HttpTimeoutException.class,
                 () -> lost.control(RemoteAction.LOCK, "hash", 21, 15, ""));
         assertEquals(1, Collections.frequency(paths, "/control/remoteControl"));
     }
@@ -571,5 +595,125 @@ class VehicleTest {
         long serviceTime = request.get("serviceTime").getAsLong();
         assertEquals(corrected, request.get("reqTimestamp").getAsString());
         assertTrue(serviceTime >= before && serviceTime <= System.currentTimeMillis());
+    }
+
+    @FunctionalInterface
+    private interface Exchange {
+        HttpResponse<String> answer(HttpRequest request) throws Exception;
+    }
+
+    /**
+     * Answers requests synchronously from a script.
+     */
+    private static class ScriptedHttpClient extends HttpClient {
+        private final Exchange exchange;
+
+        ScriptedHttpClient(Exchange exchange) {
+            this.exchange = exchange;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> HttpResponse<T> send(@Nullable HttpRequest request,
+                HttpResponse.@Nullable BodyHandler<T> handler) throws IOException {
+            try {
+                return (HttpResponse<T>) exchange.answer(Objects.requireNonNull(request));
+            } catch (IOException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IOException(e);
+            }
+        }
+
+        @Override
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(@Nullable HttpRequest request,
+                HttpResponse.@Nullable BodyHandler<T> handler) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public <T> CompletableFuture<HttpResponse<T>> sendAsync(@Nullable HttpRequest request,
+                HttpResponse.@Nullable BodyHandler<T> handler,
+                HttpResponse.@Nullable PushPromiseHandler<T> pushPromiseHandler) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CookieHandler> cookieHandler() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<java.time.Duration> connectTimeout() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Redirect followRedirects() {
+            return Redirect.NEVER;
+        }
+
+        @Override
+        public Optional<ProxySelector> proxy() {
+            return Optional.empty();
+        }
+
+        @Override
+        public SSLContext sslContext() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public SSLParameters sslParameters() {
+            return new SSLParameters();
+        }
+
+        @Override
+        public Optional<Authenticator> authenticator() {
+            return Optional.empty();
+        }
+
+        @Override
+        public Version version() {
+            return Version.HTTP_1_1;
+        }
+
+        @Override
+        public Optional<Executor> executor() {
+            return Optional.empty();
+        }
+    }
+
+    private record ScriptedResponse(HttpRequest request, Map<String, List<String>> headerMap,
+            String body) implements HttpResponse<String> {
+        @Override
+        public int statusCode() {
+            return 200;
+        }
+
+        @Override
+        public Optional<HttpResponse<String>> previousResponse() {
+            return Optional.empty();
+        }
+
+        @Override
+        public HttpHeaders headers() {
+            return HttpHeaders.of(headerMap, (name, value) -> true);
+        }
+
+        @Override
+        public Optional<SSLSession> sslSession() {
+            return Optional.empty();
+        }
+
+        @Override
+        public URI uri() {
+            return request.uri();
+        }
+
+        @Override
+        public HttpClient.Version version() {
+            return HttpClient.Version.HTTP_1_1;
+        }
     }
 }

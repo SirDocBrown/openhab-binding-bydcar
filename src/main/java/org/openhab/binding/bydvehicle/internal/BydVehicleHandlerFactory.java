@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.bydvehicle.internal;
 
+import static org.openhab.binding.bydvehicle.internal.BydVehicleBindingConstants.THING_TYPE_CAR;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.thing.Thing;
@@ -22,23 +24,20 @@ import org.openhab.core.thing.binding.ThingHandlerFactory;
 import org.osgi.service.component.annotations.Component;
 
 /**
- * Creates a handler for each configured BYD electric vehicle.
+ * Creates a handler for each configured BYD car.
  *
  * @author Andreas Rothstein - Initial contribution
  */
 @NonNullByDefault
 @Component(service = ThingHandlerFactory.class, configurationPid = "binding.bydvehicle")
-public class VehicleFactory extends BaseThingHandlerFactory {
-    private static final ThingTypeUID VEHICLE = new ThingTypeUID("bydvehicle", "car");
-    private static final ThingTypeUID LEGACY_VEHICLE = new ThingTypeUID("bydvehicle", "atto3");
-
+public class BydVehicleHandlerFactory extends BaseThingHandlerFactory {
     @Override
-    public boolean supportsThingType(ThingTypeUID type) {
-        return VEHICLE.equals(type) || LEGACY_VEHICLE.equals(type);
+    public boolean supportsThingType(ThingTypeUID thingTypeUID) {
+        return THING_TYPE_CAR.equals(thingTypeUID);
     }
 
     @Override
     protected @Nullable ThingHandler createHandler(Thing thing) {
-        return supportsThingType(thing.getThingTypeUID()) ? new VehicleHandler(thing) : null;
+        return THING_TYPE_CAR.equals(thing.getThingTypeUID()) ? new BydVehicleHandler(thing) : null;
     }
 }
