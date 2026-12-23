@@ -62,7 +62,7 @@ final class BydProtocol {
                 "deviceName", "XIAOMIPOCO F1", "isAuto", "1", "mobileBrand", "XIAOMI", "mobileModel", "POCO F1",
                 "osType", "15", "osVersion", "35", "softType", "0", "timeZone", "Europe/Berlin");
         JsonObject outer = common(username, time);
-        put(outer, "appName", "openHAB+5.3.0", "functionType", "pwdLogin", "identifierType", "0");
+        put(outer, "functionType", "pwdLogin", "identifierType", "0");
         seal(outer, inner, md5(password), loginKey());
         put(outer, "signKey", password, "isAuto", "1");
         return finish(outer);

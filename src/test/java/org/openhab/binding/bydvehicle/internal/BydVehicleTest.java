@@ -621,6 +621,15 @@ class BydVehicleTest {
         assertTrue(serviceTime >= before && serviceTime <= System.currentTimeMillis());
     }
 
+    @Test
+    void loginOmitsAppName() throws Exception {
+        // BYD answers code 1033 to a login that carries appName (since app 3.7.6, pyBYD #125)
+        JsonObject request = new BydProtocol("owner@example.invalid", "test password")
+                .login(Long.toString(System.currentTimeMillis()));
+        assertFalse(request.has("appName"));
+        assertEquals("pwdLogin", request.get("functionType").getAsString());
+    }
+
     @FunctionalInterface
     private interface Exchange {
         HttpResponse<String> answer(HttpRequest request) throws Exception;
